@@ -103,6 +103,21 @@
     };
     capa.querySelector('#cjOk').addEventListener('click', enviar);
     capa.addEventListener('keydown', e => { if(e.key === 'Enter') enviar(); });
+    // Al pedir el PIN: apenas se escriben 4 a 6 números se revisa solo y, si es correcto, entra
+    // sin pulsar Desbloquear. Esta revisión no cuenta como intento fallido.
+    if(!crear){
+      let turno = 0;
+      pin.addEventListener('input', async () => {
+        const v = pin.value, t = ++turno;
+        if(!/^\d{4,6}$/.test(v)) return;
+        const int = ls.get(K_INT) || {};
+        if(Date.now() < (int.hasta || 0)) return;
+        const g = ls.get(K_PIN) || {};
+        if(!g.h) return;
+        const ok = (await derivar(v, unb64(g.s), g.it || ITER)) === g.h;
+        if(ok && t === turno && pin.value === v && bloqueado){ ls.del(K_INT); ocultar(); }
+      });
+    }
     const olv = capa.querySelector('#cjOlvide');
     if(olv) olv.addEventListener('click', async () => {
       if(typeof window.CANDADO_OLVIDE !== 'function'){ err.textContent = 'Abra la Plataforma Biomédica y use allí "Olvidé el PIN".'; return; }
