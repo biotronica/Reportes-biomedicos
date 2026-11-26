@@ -812,7 +812,11 @@ function renderCliente(){
           <input type="date" data-path="cliente.fecha" value="${escapeHtml(c.fecha)}">
         </div>
       </div>
-      <button type="button" class="btn btn-outline btn-sm" data-action="goTo" data-target="clientes" style="margin-top:14px;">📇 Base de clientes</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+        <button type="button" class="btn btn-outline btn-sm" data-action="goTo" data-target="clientes">📇 Base de clientes</button>
+        <button type="button" class="btn btn-outline btn-sm" data-action="abrirInformeGuardado">📂 Abrir informe guardado</button>
+      </div>
+      <div id="abrirInformeStatus" class="status-line"></div>
     </div>
     <div class="bottom-bar">
       <div class="bottom-bar-inner">
@@ -1117,6 +1121,105 @@ function revisarPuntuacionAlGuardar(d){
   const resumen = cambios.map(([k, c]) => nombres[k] + ':\n' + (c.length > 300 ? c.slice(0, 300) + '…' : c)).join('\n\n');
   if(confirm('Revisión de puntuación — así quedaría:\n\n' + resumen + '\n\nAceptar = corregir y guardar.\nCancelar = guardar como está.')){
     cambios.forEach(([k, c]) => { d[k] = c; });
+  }
+}
+
+/* ============== ABRIR INFORME GUARDADO ==============
+   Trae de nuevo a la visita un informe que ya se generó (por su número: T1004-26, 9075-26,
+   C-261101…) para corregirlo y volverlo a generar con el mismo número. Al generarlo otra
+   vez, el PDF y el Excel anteriores van a la papelera y la fila del Historial se actualiza.
+   Dónde se buscan los datos:
+   1) Carpeta "Datos_Informes_NO_BORRAR" (dentro de MANTENIMIENTOS): desde esta versión cada
+      informe generado deja ahí una copia de sus datos (<número>.json).
+   2) Los archivos "Ultimo_Mantenimiento_<cliente>.json" (último mantenimiento de cada cliente).
+==================================================== */
+const DATOS_INFORMES_CARPETA = 'Datos_Informes_NO_BORRAR';
+let datosInformesCarpetaId = null;
+async function carpetaDatosInformes(){
+  if(!datosInformesCarpetaId) datosInformesCarpetaId = await encontrarOCrearSubcarpeta(CONFIG.MANTENIMIENTOS_FOLDER_ID, DATOS_INFORMES_CARPETA);
+  return datosInformesCarpetaId;
+}
+const nombreDatosInforme = no => claveInforme(no).replace(/[^A-Z0-9-]/g, '_') + '.json';
+async function buscarArchivoDrive(q){
+  const r = await fetch('https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) + '&orderBy=modifiedTime desc&pageSize=200&fields=files(id,name)', { headers: driveHeaders() });
+  if(!r.ok) throw new Error('No se pudo buscar en Drive (HTTP ' + r.status + ')');
+  return (await r.json()).files || [];
+}
+async function leerJsonDrive(id){
+  const r = await fetch('https://www.googleapis.com/drive/v3/files/' + id + '?alt=media', { headers: driveHeaders() });
+  if(!r.ok) return null;
+  try{ return await r.json(); }catch(e){ return null; }
+}
+// Se llama al terminar de generar cada informe (no bloquea nada si falla).
+async function guardarDatosInforme(eq){
+  if(!eq || !claveInforme(eq.informeNo) || !state.driveToken) return;
+  const carpeta = await carpetaDatosInformes();
+  const nombre = nombreDatosInforme(eq.informeNo);
+  const payload = JSON.stringify({ informeNo: eq.informeNo, cliente: eq.informeCliente || copiaClienteInforme(state.cliente), equipo: eq, guardadoEn: Date.now() });
+  const existente = (await buscarArchivoDrive("name = '" + nombre + "' and '" + carpeta + "' in parents and trashed = false"))[0];
+  if(existente){
+    await fetch('https://www.googleapis.com/upload/drive/v3/files/' + existente.id + '?uploadType=media', {
+      method: 'PATCH', headers: Object.assign({ 'Content-Type': 'application/json' }, driveHeaders()), body: payload
+    });
+  }else{
+    const form = new FormData();
+    form.append('metadata', new Blob([JSON.stringify({ name: nombre, parents: [carpeta], mimeType: 'application/json' })], { type: 'application/json' }));
+    form.append('file', new Blob([payload], { type: 'application/json' }));
+    await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', { method: 'POST', headers: driveHeaders(), body: form });
+  }
+}
+async function buscarDatosInforme(numero, avance){
+  const k = claveInforme(numero);
+  avance('Buscando en los datos de informes…');
+  try{
+    const carpeta = await carpetaDatosInformes();
+    const f = (await buscarArchivoDrive("name = '" + nombreDatosInforme(numero) + "' and '" + carpeta + "' in parents and trashed = false"))[0];
+    if(f){ const d = await leerJsonDrive(f.id); if(d && d.equipo) return { cliente: d.cliente, equipo: d.equipo }; }
+  }catch(e){ /* se sigue con los últimos mantenimientos */ }
+  const archivos = await buscarArchivoDrive("name contains 'Ultimo_Mantenimiento_' and '" + CONFIG.MANTENIMIENTOS_FOLDER_ID + "' in parents and trashed = false");
+  for(let i = 0; i < archivos.length; i++){
+    avance('Buscando en los mantenimientos guardados… (' + (i + 1) + ' de ' + archivos.length + ')');
+    const d = await leerJsonDrive(archivos[i].id);
+    const eq = d && (d.equipos || []).find(e => claveInforme(e.informeNo) === k);
+    if(eq) return { cliente: eq.informeCliente || { nombre: d.cliente || '' }, equipo: eq };
+  }
+  return null;
+}
+async function abrirInformeGuardado(){
+  if(!state.driveToken){ showToast('Primero conecte Google Drive.'); return; }
+  const numero = String(prompt('Número del informe que quiere abrir para corregir (por ejemplo T1004-26, 9075-26 o C-261101):') || '').trim().toUpperCase();
+  if(!numero) return;
+  const k = claveInforme(numero);
+  const esT = !!parseInformeT(numero);
+  if(esT && !MODO_TENS){ alert('El ' + numero + ' es un informe de tensiómetro.\n\nÁbralo desde la Plataforma con el botón 🩺 Verificación de tensiómetros digitales y use allí "Abrir informe guardado".'); return; }
+  if(!esT && MODO_TENS){ alert('El ' + numero + ' no es un informe de tensiómetro (T).\n\nÁbralo desde la Plataforma con el botón 📝 Reportes de mantenimiento y use allí "Abrir informe guardado".'); return; }
+  const yaEsta = state.equipos.find(e => claveInforme(e.informeNo) === k);
+  if(yaEsta){ editEquipo(yaEsta.id); showToast('El ' + numero + ' ya está en la visita: corríjalo y vuelva a generarlo.'); return; }
+  const st = document.getElementById('abrirInformeStatus');
+  const avance = t => { if(st){ st.textContent = t; st.className = 'status-line'; } };
+  try{
+    const hallado = await buscarDatosInforme(numero, avance);
+    if(!hallado){
+      avance('');
+      alert('No encontré los datos del informe ' + numero + ' en Drive.\n\nPasa cuando el cliente ya tuvo otra visita después de ese informe y el informe se hizo antes de esta versión de la app. En ese caso hay que volver a hacerlo con el mismo número (la app avisa que ya existe: confirme).');
+      return;
+    }
+    const cli = Object.assign(defaultCliente(), hallado.cliente || {});
+    const visitaOtra = state.equipos.length && normNombre(state.cliente.nombre) !== normNombre(cli.nombre);
+    if(visitaOtra && !confirm('Ahora hay una visita abierta de "' + state.cliente.nombre + '" con ' + state.equipos.length + ' equipo(s).\n\n' +
+        'Esa visita queda guardada en Drive (al escribir ese cliente otra vez la app ofrece continuarla).\n\n' +
+        'Aceptar = abrir el informe ' + numero + ' de "' + cli.nombre + '".\nCancelar = no hacer nada.')) { avance(''); return; }
+    if(visitaOtra || !state.equipos.length){ state.equipos = []; state.cliente = cli; }
+    const eq = JSON.parse(JSON.stringify(hallado.equipo));
+    if(!eq.informeCliente) eq.informeCliente = copiaClienteInforme(cli);
+    state.equipos = state.equipos.filter(e => e.id !== eq.id).concat([eq]);
+    saveState();
+    avance('');
+    editEquipo(eq.id);
+    showToast('Informe ' + numero + ' abierto: corrija, guarde y vuelva a generarlo con el mismo número.');
+  }catch(e){
+    avance('');
+    alert('No se pudo abrir el informe: ' + (e && e.message ? e.message : 'intente de nuevo'));
   }
 }
 
@@ -3028,7 +3131,7 @@ function numeroReporteEsImpar(informeNo){
 // Nombre del mes (en español, con mayúscula inicial) según la fecha de la visita —
 // así los reportes quedan organizados por el mes en que se hizo el mantenimiento,
 // no por el día exacto en que se generó el archivo.
-const APP_VERSION = '2026.11.23-a';
+const APP_VERSION = '2026.11.26-a';
 function carpetaTecnicoDe(eq){
   return parseInformeCD(eq.informeNo)
     ? (/evelyn/i.test(eq.responsable || '') ? 'Evelyn' : 'Ramiro')
@@ -4207,6 +4310,7 @@ async function generarInformeOficial(id, folderId){
     eq.informeOficialMarca = Date.now();
     saveState();
     render();
+    guardarDatosInforme(eq).catch(() => {}); // copia de los datos para "Abrir informe guardado"
 
     setStatus('✓ Informe oficial generado (Excel + PDF) y guardado en Drive', 'ok');
     showToast('Informe oficial listo.');
@@ -4455,6 +4559,7 @@ function onAppClick(e){
   switch(action){
     case 'continuarCliente': continuarCliente(); break;
     case 'goTo': goTo(target.dataset.target); break;
+    case 'abrirInformeGuardado': abrirInformeGuardado(); break;
     case 'startNewEquipo': startNewEquipo(); break;
     case 'iniciarOtroCliente': iniciarOtroCliente(); break;
     case 'editEquipo': editEquipo(id); break;
