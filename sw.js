@@ -1,6 +1,6 @@
 // APP DE REPORTES DE MANTENIMIENTO · INTELMEDICA — service worker
 // Este archivo va SOLO en github.com/biotronica/Reportes-biomedicos
-const CACHE_NAME = 'reportes-intelmedica-v32';
+const CACHE_NAME = 'reportes-intelmedica-v33';
 const ASSETS = [
   './',
   './index.html',

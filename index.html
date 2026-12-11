@@ -95,6 +95,20 @@ button{font-family:inherit;}
 .field:last-child{margin-bottom:0;}
 .field label{display:block;font-size:13px;font-weight:600;color:var(--text-muted);margin-bottom:6px;}
 .field-input-row{display:flex;gap:8px;align-items:stretch;}
+.li-back{position:fixed;inset:0;z-index:9000;background:rgba(10,20,40,.55);display:flex;align-items:flex-end;justify-content:center;}
+@media(min-width:700px){.li-back{align-items:center;}}
+.li-box{background:#fff;width:100%;max-width:560px;max-height:88vh;display:flex;flex-direction:column;gap:10px;padding:14px 14px calc(14px + env(safe-area-inset-bottom));border-radius:18px 18px 0 0;box-shadow:0 -10px 30px rgba(0,0,0,.25);}
+@media(min-width:700px){.li-box{border-radius:18px;}}
+.li-head{display:flex;align-items:center;justify-content:space-between;font-size:17px;color:#14213d;}
+.li-x{border:0;background:#e9ecf3;border-radius:50%;width:34px;height:34px;font-size:16px;cursor:pointer;}
+.li-q{width:100%;box-sizing:border-box;font-size:16px;padding:11px 12px;border:1.5px solid #cfd6e6;border-radius:12px;outline:none;}
+.li-q:focus{border-color:#0a1f8f;}
+.li-list{overflow-y:auto;flex:1;min-height:120px;-webkit-overflow-scrolling:touch;}
+.li-item{display:block;width:100%;text-align:left;background:#fff;border:0;border-bottom:1px solid #e6e9f0;padding:10px 4px;cursor:pointer;font:inherit;color:#14213d;}
+.li-item:active{background:#eef2ff;}
+.li-l1{display:flex;justify-content:space-between;gap:8px;font-size:15px;}.li-l1 span{color:#6b7a90;font-size:13px;}
+.li-l2{font-size:14px;font-weight:600;margin-top:2px;}.li-l3{font-size:13px;color:#55607a;margin-top:1px;}
+.li-empty{padding:18px 6px;color:#6b7a90;text-align:center;font-size:14px;}
 .pq-box{margin-top:8px;border:1px solid #f0c36d;background:#fff8e6;border-radius:10px;padding:10px 12px;font-size:14px;color:#3a2d00;}
 .pq-tit{font-weight:600;font-size:13px;margin-bottom:6px;}
 .pq-txt{line-height:1.5;white-space:normal;word-break:break-word;}
@@ -218,6 +232,6 @@ textarea{resize:vertical;min-height:70px;line-height:1.4;}
 <script src="candado.js?v=20261123-a"></script>
 <div id="app"></div>
 <div id="toast-root"></div>
-<script src="app.js?v=20261126-a"></script>
+<script src="app.js?v=20261211-a"></script>
 </body>
 </html>

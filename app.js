@@ -1185,9 +1185,66 @@ async function buscarDatosInforme(numero, avance){
   }
   return null;
 }
-async function abrirInformeGuardado(){
+/* ===== Lista de informes guardados (para no tener que recordar el número) =====
+   Lee el Historial de la Base de Clientes y muestra los informes más recientes primero,
+   con un buscador por número, cliente, equipo, marca, modelo o serie. En el modo de
+   tensiómetros solo salen los T; en Reportes de mantenimiento, todos los demás. */
+const normBusq = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+async function listaInformesGuardados(){
+  const id = await obtenerOCrearBaseClientes();
+  const filas = await leerRangoSheet(id, 'Historial!A2:M10000');
+  const vistos = new Map();
+  filas.forEach((f, i) => {
+    const no = String(f[3] || '').trim();
+    const k = claveInforme(no);
+    if(!k || !!parseInformeT(no) !== MODO_TENS) return;
+    vistos.set(k, { i, fecha: f[0] || '', cliente: f[1] || '', equipo: f[2] || '', informeNo: no,
+      marca: f[6] || '', modelo: f[7] || '', serie: f[8] || '', tipo: f[11] || '' });
+  });
+  return [...vistos.values()].sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)) || b.i - a.i);
+}
+function cerrarListaInformes(){ const m = document.getElementById('listaInformesModal'); if(m) m.remove(); }
+async function mostrarListaInformes(){
   if(!state.driveToken){ showToast('Primero conecte Google Drive.'); return; }
-  const numero = String(prompt('Número del informe que quiere abrir para corregir (por ejemplo T1004-26, 9075-26 o C-261101):') || '').trim().toUpperCase();
+  cerrarListaInformes();
+  const m = document.createElement('div');
+  m.id = 'listaInformesModal';
+  m.className = 'li-back';
+  m.innerHTML = `<div class="li-box">
+    <div class="li-head"><b>📂 Abrir informe guardado</b><button type="button" class="li-x" aria-label="Cerrar">✕</button></div>
+    <input type="search" class="li-q" placeholder="Buscar: cliente, equipo, serie o número…" autocomplete="off">
+    <div class="li-list"><div class="li-empty">Cargando informes…</div></div>
+    <button type="button" class="btn btn-outline btn-sm li-num">Escribir el número</button>
+  </div>`;
+  document.body.appendChild(m);
+  m.addEventListener('click', e => { if(e.target === m) cerrarListaInformes(); });
+  m.querySelector('.li-x').addEventListener('click', cerrarListaInformes);
+  m.querySelector('.li-num').addEventListener('click', () => { cerrarListaInformes(); abrirInformeGuardado(); });
+  const lista = m.querySelector('.li-list'), q = m.querySelector('.li-q');
+  let todos = [];
+  const pintar = () => {
+    const pal = normBusq(q.value).split(/\s+/).filter(Boolean);
+    const res = todos.filter(x => { const t = normBusq([x.informeNo, x.cliente, x.equipo, x.marca, x.modelo, x.serie, x.fecha].join(' ')); return pal.every(p => t.includes(p)); });
+    const ver = res.slice(0, 80);
+    lista.innerHTML = ver.map((x, n) => `<button type="button" class="li-item" data-n="${escapeHtml(x.informeNo)}">
+        <div class="li-l1"><b>${escapeHtml(x.informeNo)}</b><span>${escapeHtml(String(x.fecha).replace(/^(\d{4})-(\d{2})-(\d{2}).*$/, '$3/$2/$1'))}</span></div>
+        <div class="li-l2">${escapeHtml(x.cliente)}</div>
+        <div class="li-l3">${escapeHtml([x.equipo, x.marca, x.modelo].filter(Boolean).join(' · '))}${x.serie ? ' · S/N ' + escapeHtml(x.serie) : ''}</div>
+      </button>`).join('') || `<div class="li-empty">${todos.length ? 'Sin resultados.' : 'No hay informes guardados.'}</div>`;
+    if(res.length > ver.length) lista.insertAdjacentHTML('beforeend', `<div class="li-empty">Hay ${res.length - ver.length} más: escriba para buscar.</div>`);
+  };
+  q.addEventListener('input', pintar);
+  lista.addEventListener('click', e => {
+    const b = e.target.closest('.li-item'); if(!b) return;
+    cerrarListaInformes(); abrirInformeGuardado(b.dataset.n);
+  });
+  try{ todos = await listaInformesGuardados(); pintar(); }
+  catch(e){ lista.innerHTML = `<div class="li-empty">No se pudo leer la lista: ${escapeHtml(e && e.message ? e.message : 'intente de nuevo')}</div>`; }
+}
+
+async function abrirInformeGuardado(numeroElegido){
+  if(!state.driveToken){ showToast('Primero conecte Google Drive.'); return; }
+  const numero = String(numeroElegido || prompt('Número del informe que quiere abrir para corregir (por ejemplo T1004-26, 9075-26 o C-261101):') || '').trim().toUpperCase();
   if(!numero) return;
   const k = claveInforme(numero);
   const esT = !!parseInformeT(numero);
@@ -3131,7 +3188,7 @@ function numeroReporteEsImpar(informeNo){
 // Nombre del mes (en español, con mayúscula inicial) según la fecha de la visita —
 // así los reportes quedan organizados por el mes en que se hizo el mantenimiento,
 // no por el día exacto en que se generó el archivo.
-const APP_VERSION = '2026.11.26-a';
+const APP_VERSION = '2026.12.11-a';
 function carpetaTecnicoDe(eq){
   return parseInformeCD(eq.informeNo)
     ? (/evelyn/i.test(eq.responsable || '') ? 'Evelyn' : 'Ramiro')
@@ -4559,7 +4616,7 @@ function onAppClick(e){
   switch(action){
     case 'continuarCliente': continuarCliente(); break;
     case 'goTo': goTo(target.dataset.target); break;
-    case 'abrirInformeGuardado': abrirInformeGuardado(); break;
+    case 'abrirInformeGuardado': mostrarListaInformes(); break;
     case 'startNewEquipo': startNewEquipo(); break;
     case 'iniciarOtroCliente': iniciarOtroCliente(); break;
     case 'editEquipo': editEquipo(id); break;
