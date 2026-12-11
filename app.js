@@ -1790,6 +1790,8 @@ function equiposAgrupadosParaActa(grupo){
   return filas;
 }
 
+// El acta de entrega lleva la fecha del día en que se genera (hora de Colombia), no la de la visita.
+function fechaActaHoy(){ const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function fechaLarga(fechaIso){
   const meses = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(fechaIso || '');
@@ -1855,7 +1857,7 @@ function generarActaPdfBlob(saludoTexto){
 
   doc.setFontSize(11);
   doc.setFont(undefined, 'italic');
-  doc.text('Santiago de Cali, ' + fechaLarga(state.cliente.fecha), marginX, y);
+  doc.text('Santiago de Cali, ' + fechaLarga(fechaActaHoy()), marginX, y);
   y += 10 + gap;
   doc.text(saludoTexto, marginX, y);
   y += 8;
@@ -1956,7 +1958,7 @@ async function generarActaEntrega(saludoElegido){
 
     // 1) Fecha, justo después de "Santiago de Cali,"
     const viejoFecha = '<w:t>Santiago de Cali</w:t></w:r><w:r w:rsidR="00446343"><w:rPr><w:i/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><w:t>,</w:t></w:r><w:r w:rsidR="00A631EF"><w:rPr><w:i/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r>';
-    const nuevoFecha = '<w:t>Santiago de Cali</w:t></w:r><w:r w:rsidR="00446343"><w:rPr><w:i/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><w:t>, ' + escapeXml(fechaLarga(state.cliente.fecha)) + '</w:t></w:r>';
+    const nuevoFecha = '<w:t>Santiago de Cali</w:t></w:r><w:r w:rsidR="00446343"><w:rPr><w:i/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr><w:t>, ' + escapeXml(fechaLarga(fechaActaHoy())) + '</w:t></w:r>';
     if(xml.includes(viejoFecha)) xml = xml.replace(viejoFecha, nuevoFecha);
 
     // 2) Saludo, según lo elegido
@@ -2095,7 +2097,7 @@ async function generarActaEntrega(saludoElegido){
       mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
     });
 
-    const nombreArchivoActa = sanitizeFilename('ACTA ' + fechaLarga(state.cliente.fecha || todayISO())) + '.docx';
+    const nombreArchivoActa = sanitizeFilename('ACTA ' + fechaLarga(fechaActaHoy())) + '.docx';
 
     if(state.driveToken){
       let paso = 'buscando la carpeta del cliente';
@@ -3188,7 +3190,7 @@ function numeroReporteEsImpar(informeNo){
 // Nombre del mes (en español, con mayúscula inicial) según la fecha de la visita —
 // así los reportes quedan organizados por el mes en que se hizo el mantenimiento,
 // no por el día exacto en que se generó el archivo.
-const APP_VERSION = '2026.12.11-a';
+const APP_VERSION = '2026.12.11-b';
 function carpetaTecnicoDe(eq){
   return parseInformeCD(eq.informeNo)
     ? (/evelyn/i.test(eq.responsable || '') ? 'Evelyn' : 'Ramiro')
