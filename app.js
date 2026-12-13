@@ -534,6 +534,9 @@ function tensObservaciones(eq){
   L.push('* ' + TENS_PATRON_TXT);
   String(eq.observaciones || '').split('\n').map(x => x.trim()).filter(Boolean)
     .forEach(x => L.push(/^[*•-]/.test(x) ? '* ' + x.replace(/^[*•-]\s*/, '') : '* ' + x));
+  // Repuestos (el formato no tiene casilla propia): al final, con su rótulo
+  const rep = textoRepuestos(eq);
+  if(rep && !repuestosYaEnObservaciones(eq)) L.push('* ' + rep);
   return L.join('\n');
 }
 // Texto de las celdas de lectura, con los espacios del formato original para que quede
@@ -2900,6 +2903,15 @@ function dividirEnFilas(texto, maxCaracteresPorFila){
 const FILAS_OBSERVACIONES_DISPONIBLES = 5;
 const MAX_CARACTERES_FILA_OBSERVACIONES = 100;
 
+// Si las observaciones (con los repuestos al final) no caben en las filas del formato, se avisa
+// en vez de cortarlas sin decir nada. Solo en la pasada del PDF, para no avisar dos veces.
+function avisarSiObservacionesNoCaben(filas, capacidad){
+  if(filas <= capacidad) return;
+  if(typeof factorAnchoFila !== 'undefined' && typeof FACTOR_ANCHO_EXCEL !== 'undefined' && factorAnchoFila === FACTOR_ANCHO_EXCEL) return;
+  console.warn('Observaciones: ' + filas + ' filas y solo caben ' + capacidad);
+  try{ showToast('Las observaciones y repuestos no caben completos en el formato (' + filas + ' renglones, caben ' + capacidad + '): acórtelos.'); }catch(e){}
+}
+
 function agregarObservacionesAdicionales(grid, cambios, textoAdicional, mantenerFija){
   if(textoAdicional == null || textoAdicional === '') return;
   const [filaFija, col] = CAMPOS_V7.observaciones;
@@ -2908,15 +2920,17 @@ function agregarObservacionesAdicionales(grid, cambios, textoAdicional, mantener
     // Se reemplaza por completo: el texto nuevo empieza desde la fila fija, y se
     // borra cualquier resto que hubiera quedado de la frase original en las filas
     // siguientes (por si el texto nuevo ocupa menos filas que antes).
-    const lineas = dividirEnFilasConSangria(textoAdicional, ancho)
-      .slice(0, FILAS_OBSERVACIONES_DISPONIBLES + 1);
+    const todas = dividirEnFilasConSangria(textoAdicional, ancho);
+    avisarSiObservacionesNoCaben(todas.length, FILAS_OBSERVACIONES_DISPONIBLES + 1);
+    const lineas = todas.slice(0, FILAS_OBSERVACIONES_DISPONIBLES + 1);
     for(let i = 0; i <= FILAS_OBSERVACIONES_DISPONIBLES; i++){
       marcarCambio(grid, cambios, filaFija + i, col, lineas[i] || '', lineas[i] ? { horizontalAlignment: 'LEFT' } : null);
     }
     return;
   }
-  const lineas = dividirEnFilasConSangria(textoAdicional, ancho)
-    .slice(0, FILAS_OBSERVACIONES_DISPONIBLES);
+  const todas = dividirEnFilasConSangria(textoAdicional, ancho);
+  avisarSiObservacionesNoCaben(todas.length, FILAS_OBSERVACIONES_DISPONIBLES);
+  const lineas = todas.slice(0, FILAS_OBSERVACIONES_DISPONIBLES);
   lineas.forEach((linea, i) => marcarCambio(grid, cambios, filaFija + 1 + i, col, linea, { horizontalAlignment: 'LEFT' }));
 }
 
@@ -2961,6 +2975,37 @@ function agregarProcedimientosAdicionales(grid, cambios, textoAdicional, reempla
     return;
   }
   lineas.forEach((linea, i) => marcarCambio(grid, cambios, r + i, label.c, linea));
+}
+
+// El formato oficial F-01-P-SM01 no tiene casilla de Repuestos: lo que se escriba en
+// "Repuestos utilizados" se agrega al final de las Observaciones con el rótulo "Repuestos:",
+// para que salga en el PDF y en la copia en Excel. Si Repuestos está vacío no cambia nada, y
+// si ese mismo texto ya está escrito en Observaciones no se repite.
+function normalizarParaComparar(t){
+  return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9ñ]+/g, ' ').trim();
+}
+function textoRepuestos(eq){
+  const lineas = String((eq && eq.repuestos) || '').split('\n').map(x => x.trim()).filter(Boolean);
+  if(!lineas.length) return '';
+  // si el técnico ya empezó con "Repuestos:" no se pone el rótulo dos veces
+  lineas[0] = lineas[0].replace(/^repuestos?\s*(utilizados)?\s*[:.-]\s*/i, '');
+  // varios renglones (o una lista con viñetas) van seguidos, separados por punto y coma,
+  // para no gastar filas del formato
+  const items = lineas.map(x => x.replace(/^[*•-]\s*/, '').trim()).filter(Boolean);
+  if(!items.length) return '';
+  return 'Repuestos: ' + items.map((x, i) => i < items.length - 1 ? x.replace(/[.;,]+$/, '') : x).join('; ');
+}
+function repuestosYaEnObservaciones(eq){
+  const rep = normalizarParaComparar(String((eq && eq.repuestos) || '').replace(/^\s*repuestos?\s*(utilizados)?\s*[:.-]\s*/i, ''));
+  if(!rep) return true;
+  return normalizarParaComparar(eq && eq.observaciones).includes(rep);
+}
+function observacionesConRepuestos(eq){
+  const obs = String((eq && eq.observaciones) || '').replace(/\s+$/, '');
+  const rep = textoRepuestos(eq);
+  if(!rep || repuestosYaEnObservaciones(eq)) return obs;
+  return obs ? obs + '\n' + rep : rep;
 }
 
 // Calcula la lista de cambios (celda + valor nuevo) a partir de los datos capturados.
@@ -3040,7 +3085,7 @@ function calcularCambiosPlantilla(grid, equipo, cliente){
 
   agregarProcedimientosAdicionales(grid, cambios, equipo.procedimientosAdicionales, equipo.tipoMantenimiento === 'Correctivo' || equipo.tipoMantenimiento === 'Diagnóstico');
 
-  agregarObservacionesAdicionales(grid, cambios, equipo.observaciones, equipo._mantenerObservacionFija);
+  agregarObservacionesAdicionales(grid, cambios, observacionesConRepuestos(equipo), equipo._mantenerObservacionFija);
   marcarCampo(grid, cambios, 'responsable', equipo.responsable);
   marcarCampo(grid, cambios, 'recibeSatisfaccion', equipo.recibeSatisfaccion);
 
@@ -3190,7 +3235,7 @@ function numeroReporteEsImpar(informeNo){
 // Nombre del mes (en español, con mayúscula inicial) según la fecha de la visita —
 // así los reportes quedan organizados por el mes en que se hizo el mantenimiento,
 // no por el día exacto en que se generó el archivo.
-const APP_VERSION = '2026.12.11-b';
+const APP_VERSION = '2026.12.13-a';
 function carpetaTecnicoDe(eq){
   return parseInformeCD(eq.informeNo)
     ? (/evelyn/i.test(eq.responsable || '') ? 'Evelyn' : 'Ramiro')
@@ -3992,7 +4037,7 @@ async function prepararGuardadoMasivo(){
     if(!confirm(sinNumero.length + ' de ' + pendientes.length + ' equipo(s) no tienen "Informe No." — esos van a quedar sin ese número. ¿Continuar de todas formas?')) return;
   }
   for(const eq of pendientes){
-    if(eq.observaciones && !esTipoTens(eq.tipo)){
+    if(observacionesConRepuestos(eq) && !esTipoTens(eq.tipo)){
       eq._mantenerObservacionFija = confirm(
         eq.tipo + ': ¿la observación "Equipo en buen estado físico y funcional." se debe mantener además de lo que escribiste?\n\n' +
         'Aceptar = se mantiene esa frase y se agrega lo tuyo debajo (equipo quedó bien).\n' +
@@ -4055,7 +4100,7 @@ async function prepararGuardado(id){
   if(eq && !eq.informeNo){
     if(!confirm('No escribiste el "Informe No." para este equipo — el archivo y el documento van a quedar sin ese número. ¿Continuar de todas formas?')) return;
   }
-  if(eq && eq.observaciones && !esTipoTens(eq.tipo)){
+  if(eq && observacionesConRepuestos(eq) && !esTipoTens(eq.tipo)){
     eq._mantenerObservacionFija = confirm(
       '¿La observación "Equipo en buen estado físico y funcional." se debe mantener además de lo que escribiste?\n\n' +
       'Aceptar = se mantiene esa frase y se agrega lo tuyo debajo (equipo quedó bien).\n' +
