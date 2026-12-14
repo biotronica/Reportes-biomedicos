@@ -1947,6 +1947,20 @@ function generarActaPdfBlob(saludoTexto){
   return doc.output('blob');
 }
 
+// Anota en la Base de Clientes (Historial, columna N "Acta") la fecha del acta de cada informe incluido,
+// para que la Plataforma sepa cuáles informes ya fueron entregados con acta.
+async function marcarActaEnHistorial(informes, fecha){
+  const claves = new Set(informes.map(claveInforme).filter(Boolean));
+  if(!claves.size) return;
+  const id = await obtenerOCrearBaseClientes();
+  const col = await leerRangoSheet(id, 'Historial!D2:D10000');
+  const data = [{ range: 'Historial!N1', values: [['Acta']] }];
+  col.forEach((f, i) => { if(claves.has(claveInforme(f[0]))) data.push({ range: 'Historial!N' + (i + 2), values: [[fecha]] }); });
+  await fetch('https://sheets.googleapis.com/v4/spreadsheets/' + id + '/values:batchUpdate', {
+    method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, driveHeaders()),
+    body: JSON.stringify({ valueInputOption: 'RAW', data })
+  });
+}
 async function generarActaEntrega(saludoElegido){
   state.actaEligiendoSaludo = false;
   render();
@@ -2119,6 +2133,7 @@ async function generarActaEntrega(saludoElegido){
         const carpetaEntregaPdfId = await encontrarOCrearSubcarpeta(carpetaEntregaAnioId, 'PDF');
         const nombreArchivoActaPdf = nombreArchivoActa.replace(/\.docx$/, '.pdf');
         await subirArchivoBinario(pdfBlobActa, nombreArchivoActaPdf, 'application/pdf', carpetaEntregaPdfId);
+        try{ await marcarActaEnHistorial(seccionesActa().flatMap(sec => sec.filas.map(f => f.informeNo)), fechaActaHoy()); }catch(e){ /* no bloquea el acta */ }
         setStatus('✓ Subida a Drive (Word y PDF). Descargando…', 'ok');
       }catch(err){
         setStatus('No se pudo subir a Drive — falló ' + paso + ': ' + err.message + '. Descargando de todas formas…', 'err');
